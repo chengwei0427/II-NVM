@@ -70,11 +70,13 @@ public:
         std::cout << ANSI_COLOR_GREEN_BOLD << "init successful" << ANSI_COLOR_RESET << std::endl;
     }
 
-private:
     ~II_NVM_Node()
     {
-        run_thread.join();
+        if (run_thread.joinable())
+            run_thread.join();
     }
+
+private:
 
     void initROS()
     {

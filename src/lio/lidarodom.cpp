@@ -326,7 +326,11 @@ namespace zjloc
                ceres::Problem::Options problem_options;
                ceres::Problem problem(problem_options);
 
+#if CERES_VERSION_MAJOR > 2 || (CERES_VERSION_MAJOR == 2 && CERES_VERSION_MINOR >= 2)
+               auto *parameterization = new ceres::EigenQuaternionManifold();
+#else
                auto *parameterization = new ceres::EigenQuaternionParameterization();
+#endif
 
                problem.AddParameterBlock(&end_quat.x(), 4, parameterization);
                problem.AddParameterBlock(&end_t.x(), 3);
