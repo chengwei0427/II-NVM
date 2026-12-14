@@ -115,7 +115,7 @@ namespace zjloc
                                           return max_r;
                                       if (dist < min_dist)
                                           return min_r;
-                                      return (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
+                                      return min_r + (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
                                   };
 
                                   if (/*(msg->points[i].line < N_SCANS) &&*/ ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00))
@@ -192,7 +192,7 @@ namespace zjloc
                     return max_r;
                 if (dist < min_dist)
                     return min_r;
-                return (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
+                return min_r + (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
             };
 
             if (/*(msg->points[i].line < N_SCANS) &&*/ ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00))
@@ -307,7 +307,7 @@ namespace zjloc
                                           return max_r;
                                       if (dist < min_dist)
                                           return min_r;
-                                      return (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
+                                      return min_r + (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
                                   };
 
                                   {
@@ -527,7 +527,7 @@ namespace zjloc
                                           return max_r;
                                       if (dist < min_dist)
                                           return min_r;
-                                      return (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
+                                      return min_r + (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
                                   };
 
                                   {
@@ -682,7 +682,7 @@ namespace zjloc
                                           return max_r;
                                       if (dist < min_dist)
                                           return min_r;
-                                      return (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
+                                      return min_r + (dist - min_dist) / (max_dist - min_dist) * (max_r - min_r);
                                   };
 
                                   {
