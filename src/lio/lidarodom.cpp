@@ -1,7 +1,22 @@
 #include <yaml-cpp/yaml.h>
 #include "lio/lidarodom.h"
 
+#include <algorithm>
+#include <cmath>
 #include <tbb/tbb.h>
+
+namespace
+{
+     inline double safeAngleDeg(const Eigen::Vector3d &v1, const Eigen::Vector3d &v2)
+     {
+          double n1 = v1.norm();
+          double n2 = v2.norm();
+          if (n1 < 1e-12 || n2 < 1e-12)
+               return 180.0;
+          double dot_product = std::clamp(v1.dot(v2) / (n1 * n2), -1.0, 1.0);
+          return std::acos(dot_product) * 180.0 / M_PI;
+     }
+}
 
 #define P_USE_TBB_ 1 //   是否使用tbb加速
 
@@ -472,7 +487,7 @@ namespace zjloc
 
                double weight;
 
-               Eigen::Vector3d location = TIL_ * raw_point;
+               Eigen::Vector3d location = keypoint.point;
 
                auto neighborhood = estimatePointNeighborhood(vector_neighbors, location, weight);
 
@@ -485,7 +500,7 @@ namespace zjloc
 
                double point_to_plane_dist;
                std::set<voxel> neighbor_voxels;
-               for (int i(0); i < options_.num_closest_neighbors; ++i)
+               for (int i(0); i < options_.num_closest_neighbors && i < static_cast<int>(vector_neighbors.size()); ++i)
                {
                     point_to_plane_dist = std::abs((keypoint.point - vector_neighbors[i]).transpose() * neighborhood.normal);
 
@@ -502,7 +517,7 @@ namespace zjloc
                          Eigen::Vector3d point_end = p_frame->p_state->rotation.inverse() * keypoints[k].point -
                                                      p_frame->p_state->rotation.inverse() * p_frame->p_state->translation;
 
-                         auto *cost_function = zjloc::PointToPlaneFunctor::Create(vector_neighbors[0],
+                         auto *cost_function = zjloc::PointToPlaneFunctor::Create(vector_neighbors[i],
                                                                                   point_end, norm_vector, weight);
 
                          surf.push_back(cost_function);
@@ -537,17 +552,41 @@ namespace zjloc
           if (voxels != nullptr)
                voxels->reserve(max_num_neighbors);
 
-          short kx = static_cast<short>(point[0] / size_voxel_map);
-          short ky = static_cast<short>(point[1] / size_voxel_map);
-          short kz = static_cast<short>(point[2] / size_voxel_map);
-
-          auto calculateAngle = [&](const Eigen::Vector3d &v1, const Eigen::Vector3d &v2)
-          {
-               double dot_product = v1.dot(v2);
-               return std::acos(dot_product) * 180.0 / M_PI; //   degree
-          };
+          short kx = static_cast<short>(std::floor(point[0] / size_voxel_map));
+          short ky = static_cast<short>(std::floor(point[1] / size_voxel_map));
+          short kz = static_cast<short>(std::floor(point[2] / size_voxel_map));
 
           priority_queue_t priority_queue;
+
+          auto collectSlotNeighbors = [&](const std::vector<normalPoint> &slot_points,
+                                          const Eigen::Vector3d &slot_normal,
+                                          const voxel &voxel_coord)
+          {
+               if (static_cast<int>(slot_points.size()) < threshold_voxel_capacity)
+                    return;
+               if (safeAngleDeg(slot_normal, normal) >= 90.0)
+                    return;
+               for (const auto &neighbor : slot_points)
+               {
+                    if (safeAngleDeg(neighbor.getNormal(), normal) > 100.0)
+                         continue;
+
+                    Eigen::Vector3d neighbor_point = neighbor.getPosition();
+                    double distance = (neighbor_point - point).norm();
+                    if (static_cast<int>(priority_queue.size()) == max_num_neighbors)
+                    {
+                         if (distance < std::get<0>(priority_queue.top()))
+                         {
+                              priority_queue.pop();
+                              priority_queue.emplace(distance, neighbor_point, voxel_coord);
+                         }
+                    }
+                    else
+                    {
+                         priority_queue.emplace(distance, neighbor_point, voxel_coord);
+                    }
+               }
+          };
 
           voxel voxel_temp(kx, ky, kz);
           for (short kxx = kx - nb_voxels_visited; kxx < kx + nb_voxels_visited + 1; ++kxx)
@@ -564,60 +603,8 @@ namespace zjloc
                          if (search != map.end())
                          {
                               const auto &voxel_block = search.value();
-                              // 先判断跟主方向的角度差异
-                              double angle = calculateAngle(voxel_block.normal, normal);
-                              if (angle < 90.0)
-                              {
-                                   if (voxel_block.NumPoints() < threshold_voxel_capacity)
-                                        continue;
-                                   for (int i(0); i < voxel_block.NumPoints(); ++i)
-                                   {
-                                        auto &neighbor = voxel_block.points[i];
-                                        double angle = calculateAngle(neighbor.getNormal(), normal);
-                                        if (angle > 100.0)
-                                             continue;
-
-                                        Eigen::Vector3d neighbor_point = neighbor.getPosition();
-                                        double distance = (neighbor_point - point).norm();
-                                        if (priority_queue.size() == max_num_neighbors)
-                                        {
-                                             if (distance < std::get<0>(priority_queue.top()))
-                                             {
-                                                  priority_queue.pop();
-                                                  priority_queue.emplace(distance, neighbor_point, voxel_temp);
-                                             }
-                                        }
-                                        else
-                                             priority_queue.emplace(distance, neighbor_point, voxel_temp);
-                                   }
-                              }
-
-                              angle = calculateAngle(voxel_block.other_normal, normal);
-                              if (angle < 90.0)
-                              {
-                                   if (voxel_block.NumOtherPoints() < threshold_voxel_capacity)
-                                        continue;
-                                   for (int i(0); i < voxel_block.NumOtherPoints(); ++i)
-                                   {
-                                        auto &neighbor = voxel_block.other_points[i];
-                                        double angle = calculateAngle(neighbor.getNormal(), normal);
-                                        if (angle > 100.0)
-                                             continue;
-
-                                        Eigen::Vector3d neighbor_point = neighbor.getPosition();
-                                        double distance = (neighbor_point - point).norm();
-                                        if (priority_queue.size() == max_num_neighbors)
-                                        {
-                                             if (distance < std::get<0>(priority_queue.top()))
-                                             {
-                                                  priority_queue.pop();
-                                                  priority_queue.emplace(distance, neighbor_point, voxel_temp);
-                                             }
-                                        }
-                                        else
-                                             priority_queue.emplace(distance, neighbor_point, voxel_temp);
-                                   }
-                              }
+                              collectSlotNeighbors(voxel_block.points, voxel_block.normal, voxel_temp);
+                              collectSlotNeighbors(voxel_block.other_points, voxel_block.other_normal, voxel_temp);
                          }
                     }
                }
@@ -644,50 +631,49 @@ namespace zjloc
                                    int max_num_points_in_voxel, double min_distance_points,
                                    int min_num_points)
      {
-          short kx = static_cast<short>(pt.point[0] / voxel_size);
-          short ky = static_cast<short>(pt.point[1] / voxel_size);
-          short kz = static_cast<short>(pt.point[2] / voxel_size);
+          short kx = static_cast<short>(std::floor(pt.point[0] / voxel_size));
+          short ky = static_cast<short>(std::floor(pt.point[1] / voxel_size));
+          short kz = static_cast<short>(std::floor(pt.point[2] / voxel_size));
 
           addPointToPcl(points_world, pt.point, pt.intensity);
 
           voxelHashMap2::iterator search = map.find(voxel(kx, ky, kz));
 
-          auto calculateAngle = [&](const Eigen::Vector3d &v1, const Eigen::Vector3d &v2)
+          auto hasMinSpacing = [&](const std::vector<normalPoint> &slot_points)
           {
-               double dot_product = v1.dot(v2);
-               return std::acos(dot_product) * 180.0 / M_PI; //   degree
+               double sq_dist_min_to_points = 10.0 * voxel_size * voxel_size;
+               for (const auto &existing : slot_points)
+               {
+                    double sq_dist = (existing.getPosition() - pt.point).squaredNorm();
+                    if (sq_dist < sq_dist_min_to_points)
+                         sq_dist_min_to_points = sq_dist;
+               }
+               return sq_dist_min_to_points > (min_distance_points * min_distance_points);
           };
 
           if (search != map.end())
           {
-               auto &voxel_block = (search.value());
-               // degree with the main
-               double angle = calculateAngle(pt.normal, voxel_block.normal);
+               auto &voxel_block = search.value();
+               double angle = safeAngleDeg(pt.normal, voxel_block.normal);
                if (angle > 100.0)
                {
-                    voxelBlock3 block(max_num_points_in_voxel);
-                    block.AddPoint(normalPoint(pt));
-                    voxel_block = block;
-               }
-
-               else if (!voxel_block.IsFull())
-               {
-                    double sq_dist_min_to_points = 10 * voxel_size * voxel_size;
-                    for (int i(0); i < voxel_block.NumPoints(); ++i)
+                    if (!voxel_block.isOtherFull() &&
+                        (voxel_block.NumOtherPoints() == 0 ||
+                         safeAngleDeg(pt.normal, voxel_block.other_normal) < 90.0))
                     {
-                         auto &_point = voxel_block.points[i];
-                         double sq_dist = (_point.getPosition() - pt.point).squaredNorm();
-                         if (sq_dist < sq_dist_min_to_points)
+                         if (hasMinSpacing(voxel_block.other_points))
                          {
-                              sq_dist_min_to_points = sq_dist;
+                              if (min_num_points <= 0 || voxel_block.NumOtherPoints() >= min_num_points)
+                                   voxel_block.AddOtherPoint(normalPoint(pt));
                          }
                     }
-                    if (sq_dist_min_to_points > (min_distance_points * min_distance_points))
+               }
+               else if (!voxel_block.IsFull())
+               {
+                    if (hasMinSpacing(voxel_block.points))
                     {
                          if (min_num_points <= 0 || voxel_block.NumPoints() >= min_num_points)
-                         {
                               voxel_block.AddPoint(normalPoint(pt));
-                         }
                     }
                }
           }
@@ -732,13 +718,25 @@ namespace zjloc
      {
           //   use predict pose here
           Eigen::Vector3d location = current_state->translation;
+          std::vector<voxel> keys_to_erase;
+          keys_to_erase.reserve(voxel_map.size() / 8 + 1);
 
-          for (auto &pair : voxel_map)
+          for (const auto &pair : voxel_map)
           {
-               Eigen::Vector3d pt = pair.second.points[0].getPosition();
+               if (pair.second.points.empty() && pair.second.other_points.empty())
+               {
+                    keys_to_erase.push_back(pair.first);
+                    continue;
+               }
+               const Eigen::Vector3d pt = !pair.second.points.empty()
+                                              ? pair.second.points[0].getPosition()
+                                              : pair.second.other_points[0].getPosition();
                if ((pt - location).squaredNorm() > (options_.max_distance * options_.max_distance))
-                    voxel_map.erase(pair.first);
+                    keys_to_erase.push_back(pair.first);
           }
+
+          for (const auto &key : keys_to_erase)
+               voxel_map.erase(key);
      }
 
      cloudFrame *lidarodom::buildFrame(std::vector<point3D> &const_surf, state *cur_state,
@@ -877,7 +875,9 @@ namespace zjloc
                                    { return s.GetSE3(); },
                                    Ti, match);
 
-                                   pt.raw_point = TIL_.inverse() * T_end.inverse() * Ti * TIL_ * pt.raw_point; });
+                                   SE3 T_rel = TIL_.inverse() * T_end.inverse() * Ti * TIL_;
+                                   pt.raw_point = T_rel * pt.raw_point;
+                                   pt.raw_normal = T_rel.so3() * pt.raw_normal; });
 #else
           for (auto &pt : points)
           {
@@ -891,7 +891,9 @@ namespace zjloc
                    { return s.GetSE3(); },
                    Ti, match);
 
-               pt.raw_point = TIL_.inverse() * T_end.inverse() * Ti * TIL_ * pt.raw_point;
+               SE3 T_rel = TIL_.inverse() * T_end.inverse() * Ti * TIL_;
+               pt.raw_point = T_rel * pt.raw_point;
+               pt.raw_normal = T_rel.so3() * pt.raw_normal;
           }
 #endif
      }

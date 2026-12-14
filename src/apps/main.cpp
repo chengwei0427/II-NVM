@@ -222,7 +222,15 @@ private:
     void imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg)
     {
         Vec3d acc = Vec3d(msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
-        acc = acc * g_gravity / acc.norm();
+        static bool acc_scale_inited = false;
+        static double acc_scale = 1.0;
+        double acc_norm = acc.norm();
+        if (!acc_scale_inited && acc_norm > 1e-3)
+        {
+            acc_scale = (acc_norm < 5.0) ? g_gravity : 1.0;
+            acc_scale_inited = true;
+        }
+        acc *= acc_scale;
         IMUPtr imu = std::make_shared<zjloc::IMU>(
             zjloc::ToSec(msg->header.stamp),
             Vec3d(msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z), acc);
