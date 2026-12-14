@@ -7,6 +7,7 @@
 #define CLOUD_MAP_HPP_
 // c++
 #include <iostream>
+#include <cmath>
 #include <math.h>
 #include <thread>
 #include <fstream>
@@ -24,10 +25,10 @@ struct point3D
 {
      EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
-     Eigen::Vector3d raw_point;  //  raw point
-     Eigen::Vector3d point;      //  global frame
-     Eigen::Vector3d raw_normal; // raw normal
-     Eigen::Vector3d normal;     // normal in global frame
+     Eigen::Vector3d raw_point = Eigen::Vector3d::Zero();  //  raw point
+     Eigen::Vector3d point = Eigen::Vector3d::Zero();      //  global frame
+     Eigen::Vector3d raw_normal = Eigen::Vector3d::Zero(); // raw normal
+     Eigen::Vector3d normal = Eigen::Vector3d::Zero();     // normal in global frame
 
      double intensity;           //   intensity
      double alpha_time = 0.0;    //  reference to last point of current frame [0,1]
@@ -87,16 +88,16 @@ struct voxel
 
      inline static voxel coordinates(const Eigen::Vector3d &point, double voxel_size)
      {
-          return {short(point.x() / voxel_size),
-                  short(point.y() / voxel_size),
-                  short(point.z() / voxel_size)};
+          return {static_cast<short>(std::floor(point.x() / voxel_size)),
+                  static_cast<short>(std::floor(point.y() / voxel_size)),
+                  static_cast<short>(std::floor(point.z() / voxel_size))};
      }
 
      inline static voxel coordinates(normalPoint &point, double voxel_size)
      {
-          return {short(point.getPosition().x() / voxel_size),
-                  short(point.getPosition().y() / voxel_size),
-                  short(point.getPosition().z() / voxel_size)};
+          return {static_cast<short>(std::floor(point.getPosition().x() / voxel_size)),
+                  static_cast<short>(std::floor(point.getPosition().y() / voxel_size)),
+                  static_cast<short>(std::floor(point.getPosition().z() / voxel_size))};
      }
 
      short x;
@@ -132,18 +133,30 @@ struct voxelBlock3
      void AddPoint(const normalPoint &point)
      {
           assert(num_points > points.size());
-          normalPoint pt = point;
-          normal = (normal * points.size() + pt.getNormal().normalized()) / (points.size() + 1);
-          normal.normalize();
+          Eigen::Vector3d n = point.getNormal();
+          double n_norm = n.norm();
+          if (n_norm > 1e-12)
+          {
+               Eigen::Vector3d updated = (normal * static_cast<double>(points.size()) + n / n_norm) /
+                                         static_cast<double>(points.size() + 1);
+               double u_norm = updated.norm();
+               normal = (u_norm > 1e-12) ? (updated / u_norm).eval() : (n / n_norm).eval();
+          }
           points.push_back(point);
      }
 
      void AddOtherPoint(const normalPoint &point)
      {
           assert(num_points > other_points.size());
-          normalPoint pt = point;
-          other_normal = (other_normal * points.size() + pt.getNormal().normalized()) / (points.size() + 1);
-          other_normal.normalize();
+          Eigen::Vector3d n = point.getNormal();
+          double n_norm = n.norm();
+          if (n_norm > 1e-12)
+          {
+               Eigen::Vector3d updated = (other_normal * static_cast<double>(other_points.size()) + n / n_norm) /
+                                         static_cast<double>(other_points.size() + 1);
+               double u_norm = updated.norm();
+               other_normal = (u_norm > 1e-12) ? (updated / u_norm).eval() : (n / n_norm).eval();
+          }
           other_points.push_back(point);
      }
 
